@@ -82,6 +82,63 @@ Failure one: every tampered variant returns 401 with no differential, and the te
 
 Failure three: the forged token works in the lab mirror and fails in production -- different JWKS, different secret, a key rotated between capture and use. Right recovery: re-capture the production token, re-derive, and re-test; a signing key rotation between tests silently invalidates every recorded result. Failure four, the subtlest: the tampered token is rejected, but the rejection takes 40 ms longer than a valid-token request -- a pipeline that fails late -- and a signature validated only after the authorization lookup has already served a data-dependent delay is occasionally the finding itself. The habit that catches all four: never trust the first 401, and never trust the first 200 -- decode both, time both, and compare them against a captured legitimate request before writing a single conclusion.
 
+## The dialectic: the strongest JWT defense, argued honestly
+
+The strongest deployment I have tested: algorithm pinned at library construction time, JWKS fetched only from the issuer's metadata URL, five-minute access tokens with one-time-use refresh tokens, aud and iss enforced in framework middleware. `alg: none` dies at the pinned constructor, RS256-to-HS256 dies because the verifier refuses HMAC by type, and the five-minute clock caps replay below one work session. The bypass evolution did not defeat it -- it moved around it. First, audience drift: the 2019 billing service shares the issuer, validates only the signature, and receives the replay. Second, issuer-side compromise: a token minted by the IdP itself carries valid signature, correct aud, fresh exp; the defense verifies provenance, not intent. Third, lifetime economics: the `jti` denylist is bypassed after the first load incident; revocation regresses to client-side theater. It holds on single-issuer, single-service modern stacks. It fails across federations, legacy services, and any signer the attacker can reach. Strong defense relocates the vulnerability from the verifier to the org chart.
+
+## End-to-end trace: one stolen token, every hop
+
+One artifact: an access token stolen from a developer laptop, replayed to production.
+
+1. Mint. Login at auth.corp.tld; the IdP signs RS256, `kid: key-2024-11`, `aud: api-v2`, `exp: +900s`. Transition: identity becomes a claim sheet.
+2. Delivery. Token returns in the JSON body. Transition: the credential crosses the network inside TLS.
+3. Storage. The SPA writes it to localStorage. Transition: the credential becomes a file on disk.
+4. Theft. The infostealer sweeps the Local Storage leveldb. Transition: two trust domains hold it; only endpoint telemetry saw the copy.
+5. Exfil. The checkin carries ~2 KB of tokens inside encrypted traffic. Transition: network detection surface drops to zero.
+6. Recon. Attacker decodes header and payload; no request sent. Transition: alg, kid, aud learned at zero cost.
+7. Probe. One request to api-v2; signature valid, aud ignored. Transition: audience confusion confirmed with a single 200.
+8. Persistence. The stealer re-runs and harvests each new token. Transition: five-minute expiry constrains nothing.
+9. Detection. One `jti` from two geographies inside one TTL window. Transition: the chain's only reliable signal fires.
+10. Response. Password change, session flush, key rotation. Transition: recovery is a coordinated deploy; unrehearsed orgs hold a theory of revocation.
+
+Every strong control lives at steps 1, 7, and 10. The attacker chose the fight at steps 3 through 5, where the token was just a file on a disk.
+
+## Actor tiers: three budgets, three JWT attacks
+
+Script kiddie: jwt_tool in default tamper mode. Telemetry: a burst of signature failures from one ASN, alg values outside the deployment set, `kid` values for keys that never existed. Its successes are integrator mistakes.
+
+Organized intrusion set: tokens arrive from an infostealer purchase or a proxy-harvested session, no tampering needed. Testing is surgical: one replay against the legacy API host, one aud-swap against the mobile backend; any forge uses a cracked weak HS256 secret offline. Telemetry: almost nothing at the verify path; the tell is audience-crossing requests no legitimate client produces.
+
+Advanced / resourced actor: does not attack the token at all. The token is minted for them -- an identity they have joined, an over-broad app registration, an IdP they control upstream. Their forge is an authorized issuer; every check passes until someone watches the principal's behavior rather than its credentials. That is why canary principals outperform alg monitors.
+
+## Detection engineering: one rule, honest false positives
+
+```yaml
+title: JWT accepted with audience mismatch at gateway
+id: 6c1f4a2e-9d3b-4c57-a1f8-5b7e2d90c4aa
+status: experimental
+logsource:
+  category: proxy
+  product: api_gateway
+detection:
+  selection_auth:
+    event.action: 'jwt_verify'
+    jwt.valid: true
+  selection_aud:
+    jwt.aud|contains_any:
+      - 'api-v1'
+      - 'internal'
+      - 'legacy'
+  condition: selection_auth and selection_aud
+tags:
+  - attack.t1550.001
+```
+
+False-positive budget: legitimate tokens for a low-sensitivity audience landing on legacy hosts -- batch jobs, health checks, service-to-service reuse; 40-80 events a day in a mid-size estate. I accept that because the alternative -- alerting only on invalid signatures -- has zero coverage.
+
+## What I would hunt next
+
+OIDC id_token versus access_token confusion: services accepting the id_token as a bearer credential. CI/CD OIDC: pipeline-minted JWTs whose aud is the cloud vendor's token endpoint, reused against internal services. Nested tokens: JWE and the `cty` header, where inner claims are validated by whoever unwraps. DPoP: the proof is replayable within its window. JWKS cache poisoning at any proxy caching issuer metadata: the metadata feed is the trust basis's trust basis -- a hop I have rarely seen audited.
 A JWT is not an authentication system -- it is a signed claim sheet, and it is exactly as trustworthy as the single line of code that decides which claims to believe.
 
 ---
