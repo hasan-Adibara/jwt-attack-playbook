@@ -1,0 +1,28 @@
+# Lab for jwt-attack-playbook: a stdlib-only JWT verifier fixture that is
+# broken on purpose in three independent ways -- accepts alg:none, picks the
+# HMAC secret from the token's alg header (RS256->HS256 confusion), and
+# trusts the role claim without re-deriving it.
+#
+# Key generation (once, from this directory):
+#   openssl genrsa -out jwt-lab-private.pem 2048
+#   openssl rsa -in jwt-lab-private.pem -pubout -out ../../v5-poc/jwt-lab-public.pem
+#
+# One-shot:
+#   docker compose up -d                 # verifier on http://localhost:8093
+#   python ../v5-poc/jwt-attack-playbook-poc.py          # build the forgeries
+#   # paste each forged token into:
+#   curl -s http://localhost:8093/whoami -H "Authorization: Bearer <token>"
+#   docker compose down -v
+#
+# Expected: alg:none and hs-confusion tokens both answer {"role":"admin"};
+# a properly pinned verifier (pyjwt with algorithms=["RS256"]) rejects all
+# three forgeries -- run the fix, re-test, close the finding.
+
+services:
+  jwt:
+    image: python:3.12-alpine
+    command: python /app/verifier.py
+    volumes:
+      - ./jwt-attack-playbook-lab-app:/app:ro
+    ports:
+      - "8093:8093"
