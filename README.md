@@ -1,10 +1,10 @@
 # JWT attack playbook: the token describes its own trust basis, and that is the whole bug class
 
-Open the browser address bar, paste the token, and read it. That is the entire attacker onboarding: the token is handed over on every request, self-describing, base64-decodable without any tooling at all. JWT adoption sold the industry a standard and received a configuration surface. The token format is fine; the failure is that validation logic is assembled per-implementation, and every assembly point is an attack opportunity the attacker gets to probe for free. From twelve years of testing auth: most JWT vulnerabilities are not cryptographic discoveries, they are reading-comprehension failures -- the server validates the claims it understands and accepts identities it never checked. This playbook is organized around the attack surface the RFC 7519 spec creates, not around the payload list the tools advertise.
+Open the browser address bar, paste the token, and read it. That is the entire attacker onboarding: the token is handed over on every request, self-describing, base64-decodable without any tooling at all. JWT adoption sold the industry a standard and received a configuration surface. From twelve years of testing auth: most JWT vulnerabilities are not cryptographic discoveries, they are reading-comprehension failures -- the server validates the claims it understands and accepts identities it never checked. This playbook is organized around the attack surface the RFC 7519 spec creates, not around the payload list the tools advertise.
 
 ## The signature illusion
 
-The model that organizes everything in this playbook is what I call the signature illusion: a valid signature proves issuance -- the token was minted by whoever holds the key -- and nothing else, while deployments routinely treat it as proof of authorization, identity correctness, freshness, and audience. The illusion is the root of nearly every JWT finding, because the four properties people think the signature carries are four separate code paths that each have to exist. Issued by the IdP: the signature, verified against the right key. Intended for this API: the `aud` check. Fresh and unexpired: `exp`/`nbf` validated as constraints, not read as metadata. Still trusted now: revocation state the token cannot carry. A deployment that implements one of the four and believes it has four is running on the illusion, and the tamper matrix later in this piece is just the illusion made testable, claim by claim. The model also explains why the bug class survives library maturity: libraries hardened the signature path (the `alg: none` era, the RS256-to-HS256 confusion) because that was the headline, but the other three properties are integration work no library can do, and integration is where the reading-comprehension failures live. My audit order falls straight out of the model: verify the signature path is sane (one afternoon), then spend the engagement on the other three -- audience, expiry behavior, revocation -- because that is where the signature illusion does its damage. A signed token that says `role: admin` and an audience nobody checked is the whole class in one sentence: the signature proved the attacker's token was issued, and nothing ever asked what it was issued for.
+The model that organizes everything in this playbook is what I call the signature illusion: a valid signature proves issuance -- the token was minted by whoever holds the key -- and nothing else, while deployments routinely treat it as proof of authorization, identity correctness, freshness, and audience. The illusion is the root of nearly every JWT finding, because the four properties people think the signature carries are four separate code paths that each have to exist. Issued by the IdP: the signature, verified against the right key. Intended for this API: the `aud` check. Fresh and unexpired: `exp`/`nbf` validated as constraints, not read as metadata. Still trusted now: revocation state the token cannot carry. The model also explains why the bug class survives library maturity: libraries hardened the signature path (the `alg: none` era, the RS256-to-HS256 confusion) because that was the headline, but the other three properties are integration work no library can do, and integration is where the reading-comprehension failures live. My audit order falls straight out of the model: verify the signature path is sane (one afternoon), then spend the engagement on the other three -- audience, expiry behavior, revocation -- because that is where the signature illusion does its damage. A signed token that says `role: admin` and an audience nobody checked is the whole class in one sentence: the signature proved the attacker's token was issued, and nothing ever asked what it was issued for.
 
 ## Algorithm confusion is a trust-delegation bug wearing a crypto costume
 
@@ -20,7 +20,7 @@ curl -s https://target.tld/api/me -H "Authorization: Bearer eyJhbGciOi..." \
 {"alg":"RS256","kid":"key-2024-11","typ":"JWT"}
 ```
 
-Three header fields are all attack surface: `alg` picks the verification code, `kid` selects the key (and possibly reaches a query or a path), and the only way to know how the server behaves on an unexpected `alg` is to send one. The idea underneath the bug class: algorithm confusion exists because the spec lets the token describe its own trust basis -- the verifier asks the attacker's artifact how to verify it. Any system where the signed thing influences the choice of verification logic is vulnerable in principle -- SAML, OAuth client registration, signed webhooks.
+Three header fields are all attack surface: `alg` picks the verification code, `kid` selects the key (and possibly reaches a query or a path), and the only way to know how the server behaves on an unexpected `alg` is to send one. Any system where the signed thing influences the choice of verification logic is vulnerable in principle -- SAML, OAuth client registration, signed webhooks.
 
 ## Claim validation is where the real tokens break
 
@@ -51,8 +51,7 @@ curl -s https://app.tld/api/me -H "Authorization: Bearer <old-token>"
 
 ## The operator decision path through a token test
 
-The tamper work has forks, and the tempting options are reliably wrong. Fork one: run the payload-list tool or read the token first? The tempting option is the tool -- thousands of tampered variants, automated, done in minutes. Wrong turn as an opener: the tool's variants are generic, its success detection is status-code-based, and the real bugs (audience confusion, middleware gaps) return 200 either way, while the two-minute header decode tells you which key resolution and claims exist. Read first, then automate the specific matrix the reading suggests. Fork two: a tampered token returns 401 on every endpoint -- move on? The tempting option is yes. Wrong turn: the 401s prove the guard works on those routes, which makes the untested routes -- legacy paths, internal hosts, mobile-app API endpoints -- the remaining hypothesis, and the middleware-gap finding lives exactly there. A matrix that passes on `api-v2` is a map of where to test `api-v1`. Fork three: the HS256 secret looks weak -- brute-force it? The tempting option is to run hashcat against the token, because the math above says weak secrets fall in seconds. Wrong turn on a production IdP without coordination: token-verification endpoints log repeated signature failures, and a brute force against the live verify path is a credential-attack pattern to every SOC watching. The right move is to take one captured token offline, crack it in the lab, and then -- only if it cracks -- demonstrate with a single forged request, which converts a noisy attack into a two-request proof. The unifying rule: JWT testing is a reading exercise wearing a brute-force costume, and every fork punishes the operator who reached for the costume first.
-
+The tamper work has forks, and the tempting options are reliably wrong. Fork one: run the payload-list tool or read the token first? The tempting option is the tool -- thousands of tampered variants, automated, done in minutes. Read first, then automate the specific matrix the reading suggests. Fork two: a tampered token returns 401 on every endpoint -- move on? The tempting option is yes. Wrong turn: the 401s prove the guard works on those routes, which makes the untested routes -- legacy paths, internal hosts, mobile-app API endpoints -- the remaining hypothesis, and the middleware-gap finding lives exactly there. A matrix that passes on `api-v2` is a map of where to test `api-v1`. Fork three: the HS256 secret looks weak -- brute-force it? The tempting option is to run hashcat against the token, because the math above says weak secrets fall in seconds. Wrong turn on a production IdP without coordination: token-verification endpoints log repeated signature failures, and a brute force against the live verify path is a credential-attack pattern to every SOC watching. The right move is to take one captured token offline, crack it in the lab, and then -- only if it cracks -- demonstrate with a single forged request, which converts a noisy attack into a two-request proof. 
 ## The tamper matrix: two identities, then refuse to trust the library
 
 The practical discipline is uniform across all the above. Establish a low-privilege account and, where possible, a second identity in a different tenant or role. Take the low-privilege token and run the full tamper matrix -- swap claims, change algorithms, alter audience and issuer, re-sign with attacker-known material, extend expiry, modify `kid` -- and replay every variant against every authenticated endpoint, including the mobile app's API host and any `/internal/` or `/api/v1/` legacy paths -- which of those do you think are missing the middleware? It is statistically the legacy ones. The finding is whatever returns 200 with different data. Nothing here requires exotic tooling; it requires refusing to accept "the library handles it" as an answer, because the library handles only what the integrator configured it to handle.
@@ -66,7 +65,7 @@ The practical discipline is uniform across all the above. Establish a low-privil
 | exp extension | claim | expiry not validated, only present | low |
 | replay post-logout | unchanged token | no server-side revocation | none |
 
-JWT testing is among the quietest disciplines in offensive work, and the ledger explains why it scales so well to production. The decode-and-read pass costs nothing. The tamper matrix is a handful of requests per endpoint per variant: a 6-variant matrix across 20 endpoints is 120 requests, indistinguishable from a user session with a caching bug. The aud/iss replay tests are single requests. The genuinely loud steps are two, and both are avoidable with design: an online secret brute force generates thousands of signature failures at the verify path (a credential-attack pattern to any SOC), and `kid`-injection testing that reaches a SQL query can trip WAF injection rules -- both belong in the lab-mirror tier. The revocation sequence (steal, logout, password change, replay) mutates real account state and must run on dedicated test credentials, never on an account whose state the client needs.
+JWT testing is among the quietest disciplines in offensive work, and the ledger explains why it scales so well to production. The decode-and-read pass costs nothing. The aud/iss replay tests are single requests. The genuinely loud steps are two, and both are avoidable with design: an online secret brute force generates thousands of signature failures at the verify path (a credential-attack pattern to any SOC), and `kid`-injection testing that reaches a SQL query can trip WAF injection rules -- both belong in the lab-mirror tier. The revocation sequence (steal, logout, password change, replay) mutates real account state and must run on dedicated test credentials, never on an account whose state the client needs.
 
 ## Defender telemetry: what remains observable when token trust fails
 
@@ -76,8 +75,7 @@ One admission I owe every client: across engagements, the JWT bug that actually 
 
 ## Failure modes and how they announce themselves
 
-Failure one: every tampered variant returns 401 with no differential, and the tester logs "signature enforced." if the error strings differ between "invalid signature" and "invalid claim," the claim-level tests (aud, iss, exp) still have surface on routes outside the strict middleware. Right recovery: map which routes produce which 401 class, because the route-to-error mapping is the middleware coverage map. Failure two: the base64 decode produces garbage. JWT segments omit padding, and decode tools handle that differently -- a "non-decodable" token has ended more than one junior's JWT engagement prematurely.
-
+Failure one: every tampered variant returns 401 with no differential, and the tester logs "signature enforced." if the error strings differ between "invalid signature" and "invalid claim," the claim-level tests (aud, iss, exp) still have surface on routes outside the strict middleware. Right recovery: map which routes produce which 401 class, because the route-to-error mapping is the middleware coverage map. Failure two: the base64 decode produces garbage. 
 ## Mirrors and timing
 
 Failure three: the forged token works in the lab mirror and fails in production -- different JWKS, different secret, a key rotated between capture and use. Right recovery: re-capture the production token, re-derive, and re-test; a signing key rotation between tests silently invalidates every recorded result. Failure four, the subtlest: the tampered token is rejected, but the rejection takes 40 ms longer than a valid-token request -- a pipeline that fails late -- and a signature validated only after the authorization lookup has already served a data-dependent delay is occasionally the finding itself. The habit that catches all four: never trust the first 401, and never trust the first 200 -- decode both, time both, and compare them against a captured legitimate request before writing a single conclusion.
@@ -134,12 +132,30 @@ tags:
   - attack.t1550.001
 ```
 
-False-positive budget: legitimate tokens for a low-sensitivity audience landing on legacy hosts -- batch jobs, health checks, service-to-service reuse; 40-80 events a day in a mid-size estate. I accept that because the alternative -- alerting only on invalid signatures -- has zero coverage.
-
+False-positive budget: legitimate tokens for a low-sensitivity audience landing on legacy hosts -- batch jobs, health checks, service-to-service reuse; 40-80 events a day in a mid-size estate. 
 ## What I would hunt next
 
 OIDC id_token versus access_token confusion: services accepting the id_token as a bearer credential. CI/CD OIDC: pipeline-minted JWTs whose aud is the cloud vendor's token endpoint, reused against internal services. Nested tokens: JWE and the `cty` header, where inner claims are validated by whoever unwraps. DPoP: the proof is replayable within its window. JWKS cache poisoning at any proxy caching issuer metadata: the metadata feed is the trust basis's trust basis -- a hop I have rarely seen audited.
 A JWT is not an authentication system -- it is a signed claim sheet, and it is exactly as trustworthy as the single line of code that decides which claims to believe.
+
+## Proof of concept
+
+`v5-poc/jwt-attack-playbook-poc.py` is the tamper matrix as code, stdlib only: it decodes a token without trusting it, then builds the three forgeries that discriminate between verifiers -- alg:none stripping, RS256-to-HS256 confusion (signing the public key as an HMAC secret), and a claim-swap re-signed with the lab secret. Against the lab verifier it feeds each forgery to `/whoami`:
+
+```python
+def forge_alg_none(claims):
+    # Strip the signature entirely: some libraries accept alg:none and skip
+    # verification, trusting whatever claims arrive.
+    h = b64url(b'{"alg":"none","typ":"JWT"}')
+    c = b64url(json.dumps(claims, separators=(",", ":")).encode())
+    return h + b"." + c + b"."
+```
+
+Expected output: `token identity: user=jdoe role=user`, one forged token line per attack, then claim checks -- `aud missing`, `role=user -- is it re-derived server-side or trusted?`. Run each forged token against your lab endpoint; whichever returns an admin identity is the finding, and the claim-check lines are the ones no signature will ever fix.
+
+## The lab
+
+`v5-lab/jwt-attack-playbook-lab.yml` runs a stdlib verifier fixture broken on purpose in three independent ways, with openssl one-liners for the RS256 keypair the confusion forgery needs.
 
 ---
 
