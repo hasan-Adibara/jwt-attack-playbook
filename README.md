@@ -160,3 +160,14 @@ Expected output: `token identity: user=jdoe role=user`, one forged token line pe
 ---
 
 **Hasan Adibara** -- Pentest Team Lead (MTN Irancell), Red Team Operations, Web & Network Penetration Testing. PTES / OWASP / MITRE ATT&CK.
+
+## The senior layer
+
+### Where it breaks at scale
+`alg:none` and basic key confusion are extinct in production; the surviving classes are *implementation-shaped*: `kid` path injection, `jku`/`x5u` header trust, audience confusion between the SSO token and the internal service, and — most common at scale — correct signature verification on a token whose claims the backend re-trusts without checking (`uid` in a microservice call chain). The senior failure is fuzzing the signature and leaving the claims untouched.
+
+### The advanced variant
+Two disciplines: the cryptographic (RS256→HS256 with a known public key, demonstrated with a real forged token, not a tool screenshot) and the architectural (map every service that consumes the token and test whether each one revalidates the claims it acts on). The internal-service trust gap is the finding that actually pays, because it converts one weakly-validated endpoint into fleet-wide identity forgery.
+
+### The hand-off
+SSO/audience-confusion context is in `authentication-bypass-methods`; the consuming-service claim-trust audit extends `api-security-testing-lab`; algorithm-confusion crypto detail pairs with `secure-code-review-dotnet` where .NET token handlers drift.
