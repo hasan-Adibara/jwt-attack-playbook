@@ -49,7 +49,7 @@ curl -s https://app.tld/api/me -H "Authorization: Bearer <old-token>"
 # 200 after password change and logout = revocation is client-side theater
 ```
 
-## The operator decision path through a token test
+## The decision points through a token test
 
 The tamper work has forks, and the tempting options are reliably wrong. Fork one: run the payload-list tool or read the token first? The tempting option is the tool -- thousands of tampered variants, automated, done in minutes. Read first, then automate the specific matrix the reading suggests. Fork two: a tampered token returns 401 on every endpoint -- move on? The tempting option is yes. Wrong turn: the 401s prove the guard works on those routes, which makes the untested routes -- legacy paths, internal hosts, mobile-app API endpoints -- the remaining hypothesis, and the middleware-gap finding lives exactly there. A matrix that passes on `api-v2` is a map of where to test `api-v1`. Fork three: the HS256 secret looks weak -- brute-force it? The tempting option is to run hashcat against the token, because the math above says weak secrets fall in seconds. Wrong turn on a production IdP without coordination: token-verification endpoints log repeated signature failures, and a brute force against the live verify path is a credential-attack pattern to every SOC watching. The right move is to take one captured token offline, crack it in the lab, and then -- only if it cracks -- demonstrate with a single forged request, which converts a noisy attack into a two-request proof. 
 ## The tamper matrix: two identities, then refuse to trust the library
@@ -80,11 +80,11 @@ Failure one: every tampered variant returns 401 with no differential, and the te
 
 Failure three: the forged token works in the lab mirror and fails in production -- different JWKS, different secret, a key rotated between capture and use. Right recovery: re-capture the production token, re-derive, and re-test; a signing key rotation between tests silently invalidates every recorded result. Failure four, the subtlest: the tampered token is rejected, but the rejection takes 40 ms longer than a valid-token request -- a pipeline that fails late -- and a signature validated only after the authorization lookup has already served a data-dependent delay is occasionally the finding itself. The habit that catches all four: never trust the first 401, and never trust the first 200 -- decode both, time both, and compare them against a captured legitimate request before writing a single conclusion.
 
-## The dialectic: the strongest JWT defense, argued honestly
+## What the other side would say: the strongest JWT defense, argued honestly
 
 The strongest deployment I have tested: algorithm pinned at library construction time, JWKS fetched only from the issuer's metadata URL, five-minute access tokens with one-time-use refresh tokens, aud and iss enforced in framework middleware. `alg: none` dies at the pinned constructor, RS256-to-HS256 dies because the verifier refuses HMAC by type, and the five-minute clock caps replay below one work session. The bypass evolution did not defeat it -- it moved around it. First, audience drift: the 2019 billing service shares the issuer, validates only the signature, and receives the replay. Second, issuer-side compromise: a token minted by the IdP itself carries valid signature, correct aud, fresh exp; the defense verifies provenance, not intent. Third, lifetime economics: the `jti` denylist is bypassed after the first load incident; revocation regresses to client-side theater. It holds on single-issuer, single-service modern stacks. It fails across federations, legacy services, and any signer the attacker can reach. Strong defense relocates the vulnerability from the verifier to the org chart.
 
-## End-to-end trace: one stolen token, every hop
+## One run, start to finish: one stolen token, every hop
 
 One artifact: an access token stolen from a developer laptop, replayed to production.
 
